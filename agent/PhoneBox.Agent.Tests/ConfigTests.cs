@@ -1114,6 +1114,7 @@ public class ControlsSideConfigTests
     [InlineData("""{"display":{"controlsTop":true,"controlsSide":"right"}}""", "right")]
     [InlineData("""{"display":{"controlsSide":"top"}}""", "none")]
     [InlineData("""{"display":{"controlsSide":null}}""", "none")]
+    [InlineData("""{"display":{"controlsSide":0}}""", "none")]
     public void ASideThePanelDoesNotKnowIsSavedAsNone(string inputJson, string side)
     {
         var path = Path.Combine(Path.GetTempPath(), $"phonebox-controls-{Guid.NewGuid():N}.json");
