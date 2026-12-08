@@ -400,7 +400,8 @@ a widget shows it, and only reads. It draws the same card as the Klipper printer
 The **Task board** widget lists the open Trello cards assigned to you by due date, overdue ones in red, with their board,
 list and labels. Paste a Trello API key and a read-only token in **Settings › General › Trello**: the agent reads the
 cards every 5 minutes, only while a widget or an enabled **a Trello card is due** rule uses them, and never changes
-anything in Trello. The phone gets titles, dates and names only. With **Open cards on the PC** on, a tap opens the card
+anything in Trello. The phone gets each card's id, title, due date, done state, board and list names and label names and
+colours, never descriptions, comments, members or links. With **Open cards on the PC** on, a tap opens the card
 in the computer's browser. More in [TRELLO.md](TRELLO.md).
 
 ### Website status

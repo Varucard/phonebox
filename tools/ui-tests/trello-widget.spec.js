@@ -9,6 +9,10 @@ const config = (options = {}, display = { language: 'en' }) => ({
 });
 
 async function open(page, cfg) {
+  // a fixed morning: the demo's "today" card is due at 17:00, so later in the day it would already be overdue
+  const morning = new Date();
+  morning.setHours(9, 0, 0, 0);
+  await page.clock.setFixedTime(morning);
   await page.goto('/panel/');
   await page.evaluate((c) => {
     localStorage.clear();
@@ -45,14 +49,37 @@ test('a tap asks the agent to open that card on the PC, by its id only', async (
     };
   });
   await page.locator('.w-trello button.tb-row').first().click();
-  await expect.poll(() => page.evaluate(() => window.__opened)).toEqual([{ query: '?id=' + 'a'.repeat(24), method: 'POST' }]);
+  await expect.poll(() => page.evaluate(() => window.__opened)).toEqual([{ query: '?id=' + 'a'.repeat(24) + '&widget=tb', method: 'POST' }]);
   await expect(page.locator('#toast')).toContainText('Opening on the PC');
 });
 
-test('without "Open cards on the PC" the cards are not buttons', async ({ page }) => {
+test('without "Open cards on the PC" the cards are not buttons, even while another widget has it on', async ({ page }) => {
   await open(page, config());
   await expect(page.locator('.w-trello .tb-row')).toHaveCount(4);
   await expect(page.locator('.w-trello button.tb-row')).toHaveCount(0);
+  const two = config({ open: false });
+  two.pages[0].widgets.push({ id: 'tb2', type: 'trello', x: 6, y: 0, w: 6, h: 5, options: { open: true } });
+  await open(page, two);
+  await expect(page.locator('.w-trello').nth(0).locator('button.tb-row')).toHaveCount(0);
+  await expect(page.locator('.w-trello').nth(1).locator('button.tb-row')).toHaveCount(4);
+});
+
+test('a refresh keeps the list where it was scrolled to', async ({ page }) => {
+  await open(page, config());
+  const list = page.locator('.w-trello .tb-list');
+  await expect(page.locator('.w-trello .tb-row')).toHaveCount(4);
+  // a body too short for the four cards (it stays when the list is drawn again), so the list scrolls
+  await page.locator('.w-trello .tb-body').evaluate((el) => { el.style.maxHeight = '40px'; });
+  await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  const top = await list.evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  // the next minute draws the rows again: wait for a new list element, then look at where it is scrolled to
+  await list.evaluate((el) => { el.dataset.old = '1'; });
+  const later = new Date();
+  later.setHours(9, 1, 30, 0);
+  await page.clock.setFixedTime(later);
+  await expect(page.locator('.w-trello .tb-list[data-old]')).toHaveCount(0, { timeout: 70_000 });
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(top);
 });
 
 test('it speaks the panel language', async ({ page }) => {

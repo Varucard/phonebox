@@ -1073,7 +1073,7 @@
       const day = 86_400_000, t0 = new Date(); t0.setHours(17, 0, 0, 0);
       const card = (id, name, due, board, list, labels = [], done = false) => ({ id: id.repeat(24), name, due, done, board, list, labels });
       // as the agent: a tap opens a card only while a Task board widget has "Open cards on the PC" on
-      const canOpen = ((await config()).pages || []).some((pg) => (pg.widgets || []).some((w) => w.type === 'trello' && w.options?.open === true));
+      const canOpen = shownWidgets(await config()).some((w) => w.type === 'trello' && w.options?.open === true);
       return json({ enabled: true, canOpen, snapshot: { connected: true, error: null, updated: now() - 60000, checked: now() - 60000, cards: [
         card('a', 'Send the invoice', t0.getTime() - 2 * day, 'Work', 'Doing', [{ name: 'Urgent', color: 'red' }]),
         card('b', 'Review the release notes', t0.getTime(), 'Work', 'Review', [{ name: 'Docs', color: 'blue' }]),

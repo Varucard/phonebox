@@ -59,13 +59,14 @@ function row(card, canOpen, open) {
     labels,
     h('span', 'tb-main', h('span', 'tb-name', card.name), h('span', 'tb-where', `${card.board} · ${card.list}`)),
     h('span', 'tb-due', card.done ? '✓' : when(card)));
+  el.dataset.card = card.id;
   if (canOpen) { el.type = 'button'; el.onclick = () => open(card); }
   return el;
 }
 
 W.trello = {
   needs: ['tick'],
-  create(box, { o }) {
+  create(box, { o, w }) {
     const listed = listedBoards(o.boards);
     let data = null, failed = false, lastKey = '', busy = false;
     const title = h('div', 'w-title', t('w.trello.title'), h('span', 'w-sub', ''));
@@ -78,7 +79,7 @@ W.trello = {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 8000);
       try {
-        const r = await fetch(`${API}/trello/open?id=${encodeURIComponent(card.id)}`, { method: 'POST', cache: 'no-store', headers: PANEL_HEADERS, signal: ctl.signal });
+        const r = await fetch(`${API}/trello/open?id=${encodeURIComponent(card.id)}&widget=${encodeURIComponent(w?.id || '')}`, { method: 'POST', cache: 'no-store', headers: PANEL_HEADERS, signal: ctl.signal });
         const j = await r.json().catch(() => ({}));
         if (r.ok) toast(t('w.trello.opening'), 'ok');
         else toast(j.error || t('w.trello.openFailed'), 'err');
@@ -103,7 +104,16 @@ W.trello = {
       box.classList.toggle('tb-alert', overdue > 0);
       box.title = s.connected ? '' : s.error || '';
       if (!shown.length) { empty(t('w.trello.none')); return; }
-      body.replaceChildren(h('div', 'tb-list', ...shown.map((c) => row(c, !!data.canOpen, open))));
+      // this widget's own option: the agent checks it again for the widget that asks
+      const canOpen = o.open === true && !!data.canOpen;
+      // the list is drawn again each minute (today becomes overdue): keep where it was scrolled to and the focused card
+      const before = body.querySelector('.tb-list');
+      const top = before?.scrollTop || 0;
+      const focused = before?.contains(document.activeElement) ? document.activeElement.dataset.card : null;
+      const list = h('div', 'tb-list', ...shown.map((c) => row(c, canOpen, open)));
+      body.replaceChildren(list);
+      list.scrollTop = top;
+      if (focused) [...list.children].find((r) => r.dataset.card === focused)?.focus();
     };
     const tick = every(60_000, async () => { const ok = await load(); render(); return ok; }, 15_000);
     return { update: () => { tick(); render(); } };

@@ -248,7 +248,7 @@ public sealed class TrelloMonitorTests : IDisposable
     {
         var (_, monitor, opened) = Start(Json());
         await monitor.Tick(CancellationToken.None);
-        Assert.Contains("off", monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa"));
+        Assert.Contains("off", monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "t"));
         Assert.Empty(opened);
     }
 
@@ -257,14 +257,90 @@ public sealed class TrelloMonitorTests : IDisposable
     {
         var (_, monitor, opened) = Start(Json(open: true));
         await monitor.Tick(CancellationToken.None);
-        Assert.Null(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa"));
+        Assert.Null(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "t"));
         Assert.Equal([new Uri("https://trello.com/c/AbCd1234")], opened);
 
-        Assert.NotNull(monitor.Open("eeeeeeeeeeeeeeeeeeeeeeee")); // its link is not on trello.com
-        Assert.NotNull(monitor.Open("https://trello.com/c/AbCd1234"));
-        Assert.NotNull(monitor.Open("ffffffffffffffffffffffff")); // not in the list
-        Assert.NotNull(monitor.Open(null));
+        Assert.NotNull(monitor.Open("eeeeeeeeeeeeeeeeeeeeeeee", "t")); // its link is not on trello.com
+        Assert.NotNull(monitor.Open("https://trello.com/c/AbCd1234", "t"));
+        Assert.NotNull(monitor.Open("ffffffffffffffffffffffff", "t")); // not in the list
+        Assert.NotNull(monitor.Open(null, "t"));
+        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", null));
         Assert.Single(opened);
+    }
+
+    [Fact]
+    public async Task OnlyTheAskingWidgetsOwnOptionAllowsOpening()
+    {
+        // two widgets: "on" allows opening, "off" does not; a Smart Stack card is named "stack-id:card-id"
+        var json = JsonSerializer.Serialize(new
+        {
+            trello = new { enabled = true, key = Key, token = Token },
+            pages = new[]
+            {
+                new { id = "home", title = "Home", enabled = true, widgets = Array.Empty<object>() },
+                new { id = "p", title = "P", enabled = true, widgets = new object[]
+                {
+                    new { id = "on", type = "trello", x = 0, y = 0, w = 4, h = 4, options = (object)new { open = true } },
+                    new { id = "off", type = "trello", x = 4, y = 0, w = 4, h = 4, options = (object)new { open = false } },
+                    new { id = "st", type = "stack", x = 8, y = 0, w = 4, h = 4, options = (object)new { widgets = new object[]
+                    {
+                        new { id = "a", type = "trello", options = new { open = true } },
+                        new { id = "b", type = "trello", options = new { open = false } },
+                    } } },
+                } },
+            },
+        });
+        var (_, monitor, opened) = Start(json);
+        await monitor.Tick(CancellationToken.None);
+        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "off"));
+        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "st:b"));
+        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "st"));
+        Assert.Empty(opened);
+        Assert.Null(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "on"));
+        Assert.Null(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "st:a"));
+        Assert.Equal(2, opened.Count);
+    }
+
+    [Fact]
+    public async Task NoSecondRequestOnceTrelloIsTurnedOffDuringTheFirst()
+    {
+        var (store, monitor, _) = Start(Json());
+        _trello.OnCards = () => Save(store, Json(enabled: false));
+        await monitor.Tick(CancellationToken.None);
+        Assert.Single(_trello.Calls);
+        Assert.Empty(monitor.Snapshot().Cards);
+    }
+
+    [Fact]
+    public async Task TheCapNeverDropsACardTheRuleCanMatch()
+    {
+        // 250 done cards due long ago, then the cards of the recorded answer: the not-done ones due today must stay
+        _trello.ExtraCards = Enumerable.Range(0, 250).Select(i => new JsonObject
+        {
+            ["id"] = i.ToString("x24"), ["name"] = $"old {i}", ["due"] = "2026-01-01T00:00:00.000Z", ["dueComplete"] = true,
+            ["idBoard"] = "b00000000000000000000001", ["idList"] = "l00000000000000000000002", ["labels"] = new JsonArray(),
+            ["shortUrl"] = "https://trello.com/c/x" + i,
+        }).ToList();
+        var (_, monitor, _) = Start(Json());
+        await monitor.Tick(CancellationToken.None);
+        Assert.Equal(TrelloMonitor.MaxCards, monitor.Snapshot().Cards.Count);
+        Assert.Equal(["Pagar la factura de diciembre", "Revisar el PR"], monitor.Due([]).Select(c => c.Name));
+    }
+
+    [Fact]
+    public void TheEndOfTodayUsesTheOffsetInForceAtMidnight()
+    {
+        // New York, the evening before the clocks go forward (8 March 2026, 02:00 EST → 03:00 EDT): midnight is still EST,
+        // and the evening before they go back (1 November 2026, 02:00 EDT → 01:00 EST), midnight is still EDT
+        var ny = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "Eastern Standard Time" : "America/New_York");
+        var (_, monitor, _) = Start(Json());
+        _time.Zone = ny;
+        _time.Now = DateTimeOffset.Parse("2026-03-07T22:00:00-05:00");
+        Assert.Equal(DateTimeOffset.Parse("2026-03-08T00:00:00-05:00").ToUnixTimeMilliseconds(), monitor.EndOfToday());
+        _time.Now = DateTimeOffset.Parse("2026-03-08T22:00:00-04:00");
+        Assert.Equal(DateTimeOffset.Parse("2026-03-09T00:00:00-04:00").ToUnixTimeMilliseconds(), monitor.EndOfToday());
+        _time.Now = DateTimeOffset.Parse("2026-10-31T22:00:00-04:00");
+        Assert.Equal(DateTimeOffset.Parse("2026-11-01T00:00:00-04:00").ToUnixTimeMilliseconds(), monitor.EndOfToday());
     }
 
     [Theory]
@@ -290,7 +366,8 @@ public sealed class TrelloMonitorTests : IDisposable
     {
         public DateTimeOffset Now { get; set; } = now;
         public override DateTimeOffset GetUtcNow() => Now;
-        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Utc;
+        public override TimeZoneInfo LocalTimeZone => Zone;
     }
 
     /// <summary>Trello's REST API as far as the monitor uses it, answering with the recorded answers in Fixtures.</summary>
@@ -298,6 +375,10 @@ public sealed class TrelloMonitorTests : IDisposable
     {
         public readonly List<(HttpMethod Method, Uri Uri, string? Auth)> Calls = [];
         public HttpStatusCode Status = HttpStatusCode.OK;
+        /// <summary>Runs as the cards are answered, before the boards are asked for.</summary>
+        public Action? OnCards;
+        /// <summary>More cards before those of the recorded answer.</summary>
+        public List<JsonObject> ExtraCards = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -312,6 +393,16 @@ public sealed class TrelloMonitorTests : IDisposable
                 _ => throw new InvalidOperationException("unexpected call " + uri.AbsolutePath),
             };
             var body = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", file));
+            if (file == "trello-cards.json")
+            {
+                OnCards?.Invoke();
+                if (ExtraCards.Count > 0)
+                {
+                    var all = new JsonArray(ExtraCards.Select(c => (JsonNode)c.DeepClone()).ToArray());
+                    foreach (var c in JsonNode.Parse(body)!.AsArray()) all.Add(c!.DeepClone());
+                    body = all.ToJsonString();
+                }
+            }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
         }
     }

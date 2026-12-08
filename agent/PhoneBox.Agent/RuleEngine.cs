@@ -356,9 +356,10 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             }
             case "trello-due":
             {
-                // not done and due before the end of today, overdue ones included; names are part of a board's name
+                // not done and due before the end of today, overdue ones included; names are part of a board's name. The
+                // number only: the detail is logged and can be pushed, and a card's title stays out of both
                 var due = trello?.Due(names) ?? [];
-                return due.Count == 0 ? (false, "") : (true, due.Count > 1 ? $"{due.Count} Trello cards due" : $"Due: {due[0].Name}");
+                return due.Count == 0 ? (false, "") : (true, due.Count > 1 ? $"{due.Count} Trello cards due" : "1 Trello card due");
             }
             case "website-down":
             {

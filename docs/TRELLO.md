@@ -10,9 +10,11 @@ It is read-only. The agent only reads; it never creates, moves, archives or comm
 
 1. Open [trello.com/power-ups/admin](https://trello.com/power-ups/admin) and make a new Power-Up for one of your
    Workspaces (any name, for example *PhoneBox*; no iframe connector URL is needed).
-2. On the Power-Up's **API key** tab, press **Generate a new API key** and copy the key (32 letters and digits).
+2. Select the Power-Up, then **Authorization › Trello auth**. Press **Generate a new API key** if there is none yet, and
+   copy the **API key** (32 letters and digits), not the secret.
 3. Make a read-only token for your account. Open this address in your browser with your key in place of `YOUR_KEY`,
-   then press **Allow** and copy the token Trello shows:
+   then press **Allow** and copy the token Trello shows (the **Token** link next to the key makes one too, but this
+   address asks for read access only):
 
    ```
    https://trello.com/1/authorize?expiration=30days&scope=read&response_type=token&name=PhoneBox&key=YOUR_KEY
@@ -32,8 +34,8 @@ It is read-only. The agent only reads; it never creates, moves, archives or comm
   never shows them again, and they never reach the phone, the log or an error message.
 - The phone gets, for up to 200 cards: the card's id, title, due date, whether it is done, its board and list names and
   its labels' names and colours. Never descriptions, comments, members, attachments or links.
-- After Trello refuses the key or the token, the cards are cleared and nothing is asked again until you change them or
-  turn Trello off and on.
+- After Trello refuses the key or the token, the cards are cleared and nothing is asked again until you change the key or
+  the token.
 
 ## Widget options
 
@@ -45,7 +47,8 @@ It is read-only. The agent only reads; it never creates, moves, archives or comm
 ## The rule
 
 **a Trello card is due** holds while a card that is not done has a due date before the end of today on the computer's
-clock, overdue ones included. Its text field takes board names (or part of them) separated by `|`; empty means any
+clock, overdue ones included. Its text says how many cards are due, never their titles, since a rule's text is written
+to the agent's log. Its text field takes board names (or part of them) separated by `|`; empty means any
 board.
 
 ## Turning it off

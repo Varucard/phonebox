@@ -31,6 +31,8 @@ public sealed class TrelloMonitor : BackgroundService
     internal const string WidgetType = "trello";
     internal const string RuleTrigger = "trello-due";
     internal const int MaxCards = 200;
+    /// <summary>The most cards due by the end of today kept, even past <see cref="MaxCards"/>.</summary>
+    internal const int MaxDueCards = 1000;
     internal const int MaxName = 200;
     internal const int MaxLabels = 6;
     internal static readonly TimeSpan PollEvery = TimeSpan.FromMinutes(5);
@@ -73,6 +75,23 @@ public sealed class TrelloMonitor : BackgroundService
     internal static bool OpenAllowed(AgentConfig c) =>
         c.Widgets(enabledPagesOnly: true).Any(w => w.Type == WidgetType && w.Bool("open") == true);
 
+    /// <summary>
+    /// The Task board widget <paramref name="widgetId"/> is on an enabled page (or is an enabled card of a Smart Stack there,
+    /// "stack-id:card-id" as the panel names it) and has "Open cards on the PC" on. Another widget's option never counts.
+    /// </summary>
+    internal static bool OpenAllowed(AgentConfig c, string? widgetId)
+    {
+        if (string.IsNullOrEmpty(widgetId)) return false;
+        foreach (var w in c.Pages.Where(p => p.Enabled).SelectMany(p => p.Widgets ?? []))
+        {
+            if (w.Id == widgetId) return w.Type == WidgetType && w.Bool("open") == true;
+            foreach (var child in StackWidgets.Children(w))
+                if (w.Id + ":" + child.Id == widgetId)
+                    return child.Enabled && child.Type == WidgetType && child.Options?.TryGetValue("open", out var open) == true && open.ValueKind == JsonValueKind.True;
+        }
+        return false;
+    }
+
     private static string AccountOf(AgentConfig c) => (c.Trello.Key ?? "") + ":" + (c.Trello.Token ?? "");
 
     private static bool IsActive(AgentConfig c, string account) => c.Trello.Enabled && Wanted(c) && AccountOf(c) == account;
@@ -91,20 +110,31 @@ public sealed class TrelloMonitor : BackgroundService
     /// </summary>
     public IReadOnlyList<TrelloCard> Due(IReadOnlyCollection<string> boards)
     {
-        var now = _time.GetLocalNow();
-        var endOfToday = new DateTimeOffset(now.Date.AddDays(1), now.Offset).ToUnixTimeMilliseconds();
+        var endOfToday = EndOfToday();
         return Snapshot().Cards.Where(c => !c.Done && c.Due is { } due && due < endOfToday
                 && (boards.Count == 0 || boards.Any(b => c.Board.Contains(b, StringComparison.OrdinalIgnoreCase))))
             .OrderBy(c => c.Due).ToList();
     }
 
     /// <summary>
+    /// The next local midnight (ms), with the offset in force then: on the day the clocks change it differs from today's.
+    /// </summary>
+    internal long EndOfToday()
+    {
+        var zone = _time.LocalTimeZone;
+        var midnight = TimeZoneInfo.ConvertTime(_time.GetUtcNow(), zone).Date.AddDays(1);
+        // a midnight the clocks skip (a few zones move them at 00:00) is the first moment after it
+        while (zone.IsInvalidTime(midnight)) midnight = midnight.AddMinutes(30);
+        return new DateTimeOffset(midnight, zone.GetUtcOffset(midnight)).ToUnixTimeMilliseconds();
+    }
+
+    /// <summary>
     /// Opens a card from the current list on this computer, by its id: the agent opens only the trello.com link it read for
     /// that card itself. Returns an error message, or null when it worked.
     /// </summary>
-    public string? Open(string? id)
+    public string? Open(string? id, string? widgetId)
     {
-        if (!OpenAllowed(_config.Get())) return "Opening cards is off: turn on \"Open cards on the PC\" in the Task board widget's settings";
+        if (!OpenAllowed(_config.Get(), widgetId)) return "Opening cards is off: turn on \"Open cards on the PC\" in the Task board widget's settings";
         if (string.IsNullOrEmpty(id) || !_links.TryGetValue(id, out var link) || Snapshot().Cards.All(c => c.Id != id))
             return "That card is no longer in the list";
         try { Opener(link); }
@@ -145,8 +175,8 @@ public sealed class TrelloMonitor : BackgroundService
         if (_rejected || _time.GetUtcNow() < _nextPoll) return;
         try
         {
-            var (cards, links) = await Read(c.Trello.Key!, c.Trello.Token!, ct);
-            if (!IsActive(_config.Get(), account)) return; // turned off or a new account while it read: the next turn starts over
+            // null: turned off, the widget and rule removed, or a new key or token while it read: the next turn starts over
+            if (await Read(c.Trello.Key!, c.Trello.Token!, account, ct) is not var (cards, links) || !IsActive(_config.Get(), account)) return;
             var end = _time.GetUtcNow();
             _links = links;
             _published = new(new(true, null, end.ToUnixTimeMilliseconds(), cards, end.ToUnixTimeMilliseconds()), account);
@@ -183,9 +213,11 @@ public sealed class TrelloMonitor : BackgroundService
     }
 
     /// <summary>One reading: the open cards assigned to the user, then their boards and lists for the names.</summary>
-    private async Task<(List<TrelloCard> Cards, Dictionary<string, Uri> Links)> Read(string key, string token, CancellationToken ct)
+    private async Task<(List<TrelloCard> Cards, Dictionary<string, Uri> Links)?> Read(string key, string token, string account, CancellationToken ct)
     {
         var cards = await Get("members/me/cards?filter=open&fields=name,due,dueComplete,idBoard,idList,labels,shortUrl", key, token, ct) as JsonArray ?? [];
+        // checked again before the second request: once Trello is turned off, nothing more is asked with these credentials
+        if (!IsActive(_config.Get(), account)) return null;
         var boards = await Get("members/me/boards?filter=open&fields=name&lists=open&list_fields=name", key, token, ct) as JsonArray ?? [];
         var boardNames = new Dictionary<string, string>(StringComparer.Ordinal);
         var listNames = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -211,8 +243,14 @@ public sealed class TrelloMonitor : BackgroundService
                 board, Text(card["idList"]) is { } listId && listNames.TryGetValue(listId, out var name) ? name : "…", labels));
             if (CardLink(Text(card["shortUrl"])) is { } link) links[id] = link;
         }
-        // soonest due first, cards without a due date last; ties keep Trello's order
-        var ordered = list.Select((c, i) => (c, i)).OrderBy(x => x.c.Due ?? long.MaxValue).ThenBy(x => x.i).Select(x => x.c).Take(MaxCards).ToList();
+        // soonest due first, cards without a due date last; ties keep Trello's order. The cap never drops a card the rule can
+        // match (not done, due by the end of today): those are kept first, up to MaxDueCards, and the others fill up to
+        // MaxCards. Done cards count least
+        var endOfToday = EndOfToday();
+        var byDue = list.Select((c, i) => (c, i)).OrderBy(x => x.c.Due ?? long.MaxValue).ThenBy(x => x.i).ToList();
+        var dueByToday = byDue.Where(x => !x.c.Done && x.c.Due < endOfToday).Take(MaxDueCards).ToList();
+        var rest = byDue.Except(dueByToday).OrderBy(x => x.c.Done).Take(Math.Max(0, MaxCards - dueByToday.Count));
+        var ordered = dueByToday.Concat(rest).OrderBy(x => x.c.Due ?? long.MaxValue).ThenBy(x => x.i).Select(x => x.c).ToList();
         var kept = ordered.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
         return (ordered, links.Where(l => kept.Contains(l.Key)).ToDictionary(l => l.Key, l => l.Value, StringComparer.Ordinal));
     }

@@ -7,7 +7,8 @@
   boards, done cards and cards without a due date. Read-only, with an API key and a read-only token kept write-only in
   **Settings › General › Trello**: two GET requests to `api.trello.com` every 5 minutes, only while a widget or an
   enabled rule uses them. The phone gets titles, dates, board, list and label names, never descriptions, comments,
-  members or links; **Open cards on the PC** (off by default) opens a card in the computer's browser by its id. See
+  members or links; **Open cards on the PC** (off by default, checked for the widget that asks) opens a card in the
+  computer's browser by its id. See
   docs/TRELLO.md (#980, [Varucard](https://github.com/Varucard)).
 ## 0.10.20 — 2026-12-08
 
