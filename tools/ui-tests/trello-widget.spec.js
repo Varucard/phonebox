@@ -87,3 +87,21 @@ test('it speaks the panel language', async ({ page }) => {
   await expect(page.locator('.w-trello .w-title')).toContainText('Tablero de tareas');
   await expect(page.locator('.w-trello .w-sub')).toHaveText('1 vencidas');
 });
+
+test('a refresh keeps the focused card focused without scrolling back to it', async ({ page }) => {
+  await open(page, config({ open: true }));
+  const list = page.locator('.w-trello .tb-list');
+  await expect(page.locator('.w-trello button.tb-row')).toHaveCount(4);
+  await page.locator('.w-trello .tb-body').evaluate((el) => { el.style.maxHeight = '40px'; });
+  // the first card focused, then the list scrolled past it
+  await page.locator('.w-trello button.tb-row').first().focus();
+  await list.evaluate((el) => { el.scrollTop = el.scrollHeight; el.dataset.old = '1'; });
+  const top = await list.evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  const later = new Date();
+  later.setHours(9, 1, 30, 0);
+  await page.clock.setFixedTime(later);
+  await expect(page.locator('.w-trello .tb-list[data-old]')).toHaveCount(0, { timeout: 70_000 });
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(top);
+  expect(await page.evaluate(() => document.activeElement?.dataset.card)).toBe('a'.repeat(24));
+});

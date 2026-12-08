@@ -113,7 +113,7 @@ W.trello = {
       const list = h('div', 'tb-list', ...shown.map((c) => row(c, canOpen, open)));
       body.replaceChildren(list);
       list.scrollTop = top;
-      if (focused) [...list.children].find((r) => r.dataset.card === focused)?.focus();
+      if (focused) [...list.children].find((r) => r.dataset.card === focused)?.focus({ preventScroll: true }); // not scrolled back to it
     };
     const tick = every(60_000, async () => { const ok = await load(); render(); return ok; }, 15_000);
     return { update: () => { tick(); render(); } };
