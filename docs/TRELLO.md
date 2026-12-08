@@ -44,8 +44,9 @@ It is read-only. The agent only reads; it never creates, moves, archives or comm
 
 - **Boards to show**: board names (or part of them) separated by commas; empty shows every board.
 - **Show cards marked done** (off by default) and **Show cards without a due date** (on by default).
-- **Open cards on the PC** (off by default): a tap on a card opens it in the computer's browser. The phone sends only
-  the card's id; the agent opens the `trello.com` link Trello gave it for that card, and nothing else.
+- **Open cards on the PC** (off by default): a tap on a card opens it in the computer's browser. The phone sends
+  the card's id and the ids of its page and widget (the agent checks that widget's own option); the agent opens the
+  `trello.com` link Trello gave it for that card, and nothing else.
 
 ## The rule
 
