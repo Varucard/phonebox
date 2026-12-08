@@ -66,7 +66,7 @@ function row(card, canOpen, open) {
 
 W.trello = {
   needs: ['tick'],
-  create(box, { o, w }) {
+  create(box, { o, w, page }) {
     const listed = listedBoards(o.boards);
     let data = null, failed = false, lastKey = '', busy = false;
     const title = h('div', 'w-title', t('w.trello.title'), h('span', 'w-sub', ''));
@@ -79,7 +79,7 @@ W.trello = {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 8000);
       try {
-        const r = await fetch(`${API}/trello/open?id=${encodeURIComponent(card.id)}&widget=${encodeURIComponent(w?.id || '')}`, { method: 'POST', cache: 'no-store', headers: PANEL_HEADERS, signal: ctl.signal });
+        const r = await fetch(`${API}/trello/open?id=${encodeURIComponent(card.id)}&page=${encodeURIComponent(page?.id || '')}&widget=${encodeURIComponent(w?.id || '')}`, { method: 'POST', cache: 'no-store', headers: PANEL_HEADERS, signal: ctl.signal });
         const j = await r.json().catch(() => ({}));
         if (r.ok) toast(t('w.trello.opening'), 'ok');
         else toast(j.error || t('w.trello.openFailed'), 'err');

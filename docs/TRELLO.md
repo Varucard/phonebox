@@ -13,8 +13,8 @@ It is read-only. The agent only reads; it never creates, moves, archives or comm
 2. Select the Power-Up, then **Authorization › Trello auth**. Press **Generate a new API key** if there is none yet, and
    copy the **API key** (32 letters and digits), not the secret.
 3. Make a read-only token for your account. Open this address in your browser with your key in place of `YOUR_KEY`,
-   then press **Allow** and copy the token Trello shows (the **Token** link next to the key makes one too, but this
-   address asks for read access only):
+   then press **Allow** and copy the token Trello shows. This address asks for read access only; the **Token** link
+   next to the key makes a token that can also change your whole Trello account, which PhoneBox does not need:
 
    ```
    https://trello.com/1/authorize?expiration=30days&scope=read&response_type=token&name=PhoneBox&key=YOUR_KEY
@@ -35,7 +35,10 @@ It is read-only. The agent only reads; it never creates, moves, archives or comm
 - The phone gets, for up to 200 cards: the card's id, title, due date, whether it is done, its board and list names and
   its labels' names and colours. Never descriptions, comments, members, attachments or links.
 - After Trello refuses the key or the token, the cards are cleared and nothing is asked again until you change the key or
-  the token.
+  the token. Turning Trello off and on again tries once more only if the agent sees it off (it looks every 5 seconds),
+  so change the key or the token to be sure.
+- The phone gets up to 200 cards (those due by the end of today first); the **a Trello card is due** rule looks at every
+  card Trello returns, past the 200.
 
 ## Widget options
 

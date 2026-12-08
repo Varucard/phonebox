@@ -49,7 +49,7 @@ test('a tap asks the agent to open that card on the PC, by its id only', async (
     };
   });
   await page.locator('.w-trello button.tb-row').first().click();
-  await expect.poll(() => page.evaluate(() => window.__opened)).toEqual([{ query: '?id=' + 'a'.repeat(24) + '&widget=tb', method: 'POST' }]);
+  await expect.poll(() => page.evaluate(() => window.__opened)).toEqual([{ query: '?id=' + 'a'.repeat(24) + '&page=one&widget=tb', method: 'POST' }]);
   await expect(page.locator('#toast')).toContainText('Opening on the PC');
 });
 

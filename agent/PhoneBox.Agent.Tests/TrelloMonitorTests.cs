@@ -248,7 +248,7 @@ public sealed class TrelloMonitorTests : IDisposable
     {
         var (_, monitor, opened) = Start(Json());
         await monitor.Tick(CancellationToken.None);
-        Assert.Contains("off", monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "t"));
+        Assert.Contains("off", monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "p", "t"));
         Assert.Empty(opened);
     }
 
@@ -257,14 +257,14 @@ public sealed class TrelloMonitorTests : IDisposable
     {
         var (_, monitor, opened) = Start(Json(open: true));
         await monitor.Tick(CancellationToken.None);
-        Assert.Null(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "t"));
+        Assert.Null(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "p", "t"));
         Assert.Equal([new Uri("https://trello.com/c/AbCd1234")], opened);
 
-        Assert.NotNull(monitor.Open("eeeeeeeeeeeeeeeeeeeeeeee", "t")); // its link is not on trello.com
-        Assert.NotNull(monitor.Open("https://trello.com/c/AbCd1234", "t"));
-        Assert.NotNull(monitor.Open("ffffffffffffffffffffffff", "t")); // not in the list
-        Assert.NotNull(monitor.Open(null, "t"));
-        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", null));
+        Assert.NotNull(monitor.Open("eeeeeeeeeeeeeeeeeeeeeeee", "p", "t")); // its link is not on trello.com
+        Assert.NotNull(monitor.Open("https://trello.com/c/AbCd1234", "p", "t"));
+        Assert.NotNull(monitor.Open("ffffffffffffffffffffffff", "p", "t")); // not in the list
+        Assert.NotNull(monitor.Open(null, "p", "t"));
+        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "p", null));
         Assert.Single(opened);
     }
 
@@ -277,7 +277,10 @@ public sealed class TrelloMonitorTests : IDisposable
             trello = new { enabled = true, key = Key, token = Token },
             pages = new[]
             {
-                new { id = "home", title = "Home", enabled = true, widgets = Array.Empty<object>() },
+                new { id = "home", title = "Home", enabled = true, widgets = new object[]
+                {
+                    new { id = "on", type = "trello", x = 0, y = 0, w = 4, h = 4, options = (object)new { open = false } },
+                } },
                 new { id = "p", title = "P", enabled = true, widgets = new object[]
                 {
                     new { id = "on", type = "trello", x = 0, y = 0, w = 4, h = 4, options = (object)new { open = true } },
@@ -292,12 +295,16 @@ public sealed class TrelloMonitorTests : IDisposable
         });
         var (_, monitor, opened) = Start(json);
         await monitor.Tick(CancellationToken.None);
-        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "off"));
-        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "st:b"));
-        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "st"));
+        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "p", "off"));
+        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "p", "st:b"));
+        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "p", "st"));
         Assert.Empty(opened);
-        Assert.Null(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "on"));
-        Assert.Null(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "st:a"));
+        Assert.Null(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "p", "on"));
+        Assert.Null(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "p", "st:a"));
+        Assert.Equal(2, opened.Count);
+        // a widget id is unique on its page only: "on" asked for from another page is not this one
+        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", "home", "on"));
+        Assert.NotNull(monitor.Open("aaaaaaaaaaaaaaaaaaaaaaaa", null, "on"));
         Assert.Equal(2, opened.Count);
     }
 
@@ -328,6 +335,24 @@ public sealed class TrelloMonitorTests : IDisposable
     }
 
     [Fact]
+    public async Task ThePhoneGetsAtMost200CardsButTheRuleSeesEveryDueOne()
+    {
+        // 1200 not-done cards due long ago on the first board, then the recorded answer: "Revisar el PR", due today on the
+        // other board, is past the 200 the phone gets, and the rule still sees it
+        _trello.ExtraCards = Enumerable.Range(0, 1200).Select(i => new JsonObject
+        {
+            ["id"] = i.ToString("x24"), ["name"] = $"old {i}", ["due"] = "2026-01-01T00:00:00.000Z", ["dueComplete"] = false,
+            ["idBoard"] = "b00000000000000000000001", ["idList"] = "l00000000000000000000002", ["labels"] = new JsonArray(),
+            ["shortUrl"] = "https://trello.com/c/x" + i,
+        }).ToList();
+        var (_, monitor, _) = Start(Json());
+        await monitor.Tick(CancellationToken.None);
+        Assert.Equal(TrelloMonitor.MaxCards, monitor.Snapshot().Cards.Count);
+        Assert.Equal(1202, monitor.Due([]).Count);
+        Assert.Equal(["Revisar el PR"], monitor.Due(["perso"]).Select(c => c.Name)); // a board with no old card, past the cap
+    }
+
+    [Fact]
     public void TheEndOfTodayUsesTheOffsetInForceAtMidnight()
     {
         // New York, the evening before the clocks go forward (8 March 2026, 02:00 EST → 03:00 EDT): midnight is still EST,
@@ -341,6 +366,22 @@ public sealed class TrelloMonitorTests : IDisposable
         Assert.Equal(DateTimeOffset.Parse("2026-03-09T00:00:00-04:00").ToUnixTimeMilliseconds(), monitor.EndOfToday());
         _time.Now = DateTimeOffset.Parse("2026-10-31T22:00:00-04:00");
         Assert.Equal(DateTimeOffset.Parse("2026-11-01T00:00:00-04:00").ToUnixTimeMilliseconds(), monitor.EndOfToday());
+        // the day the clocks change: it starts with one offset and ends with the other
+        _time.Now = DateTimeOffset.Parse("2026-03-08T00:30:00-05:00");
+        Assert.Equal(DateTimeOffset.Parse("2026-03-09T00:00:00-04:00").ToUnixTimeMilliseconds(), monitor.EndOfToday());
+        _time.Now = DateTimeOffset.Parse("2026-11-01T00:30:00-04:00");
+        Assert.Equal(DateTimeOffset.Parse("2026-11-02T00:00:00-05:00").ToUnixTimeMilliseconds(), monitor.EndOfToday());
+    }
+
+    [Fact]
+    public void AMidnightThatComesTwiceEndsTheDayTheFirstTime()
+    {
+        // Havana put its clocks back at 01:00 → 00:00 on 2 November 2025: midnight came twice, at 04:00Z and at 05:00Z
+        var havana = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "Cuba Standard Time" : "America/Havana");
+        var (_, monitor, _) = Start(Json());
+        _time.Zone = havana;
+        _time.Now = DateTimeOffset.Parse("2025-11-01T22:00:00-04:00");
+        Assert.Equal(DateTimeOffset.Parse("2025-11-02T04:00:00Z").ToUnixTimeMilliseconds(), monitor.EndOfToday());
     }
 
     [Theory]
